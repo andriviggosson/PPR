@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <meta name="robots" content="noindex,nofollow"/>
 <title>Kríta – Fyrirframgreidd leiga</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%227%22%20fill%3D%22%23063F3A%22/%3E%3Cg%20transform%3D%22translate%288.6%204.5%29%22%3E%3Cpath%20d%3D%22M0.035%2011.386L4.415%2016.139L13.642%206.126C14.852%204.813%2014.852%202.685%2013.642%201.372C12.433%200.060%2010.472%200.060%209.262%201.372L0.035%2011.386Z%22%20fill%3D%22%235EF0AC%22/%3E%3Cpath%20d%3D%22M4.382%206.671L0.002%2011.424L9.229%2021.438C10.438%2022.751%2012.399%2022.751%2013.609%2021.438C14.818%2020.125%2014.818%2017.997%2013.609%2016.685L4.382%206.671Z%22%20fill%3D%22%235EF0AC%22/%3E%3C/g%3E%3C/svg%3E"/>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700;800&display=swap" rel="stylesheet"/>
@@ -746,6 +747,30 @@ function ctOverview(c, k, cs) {
         ${c.notes ? `<div class="note" style="margin-top:14px">${esc(c.notes)}</div>` : ''}</div>
     </div>`;
 }
+/* ---------- Gengisuppgjör (EUR-tryggðir lánssamningar, gr. 2.1 og 2.3) ---------- */
+let FXH = {}; try { FXH = JSON.parse(store.get('krita_fxhist', '{}')) || {}; } catch (e) { FXH = {}; }
+const FXP = new Set();
+const fxRef = c => { const d = c.details || {}; if (d.type === 'kaup' || !d.eurRate) return 0; return parseFloat(String(d.eurRate).replace(',', '.')) || 0; };
+async function loadFx(dates) { const need = dates.filter(x => !FXH[x] && !FXP.has(x)); if (!need.length) return; need.forEach(x => FXP.add(x));
+  let got = 0; for (const x of need) { try { const r = await fetchEurRate(D(x)); FXH[x] = r.rate; got++; } catch (e) { /* reynt aftur næst */ } FXP.delete(x); }
+  if (got) { store.set('krita_fxhist', JSON.stringify(FXH)); render(); } }
+function fxSettlement(c, k) { const ref = fxRef(c); if (!ref) return null; const t = today(), tk = iso(t), need = [tk];
+  const rows = k.rows.map(r => { const past = r.date <= t, key = past ? iso(r.date) : tk; if (!FXH[key]) need.push(key); const rate = FXH[key] || null;
+    return { r, past, rate, indexed: rate ? r.rent * rate / ref : null, diff: rate ? r.rent * rate / ref - r.rent : null }; });
+  const miss = [...new Set(need.filter(x => !FXH[x]))]; if (miss.length) loadFx(miss);
+  const sum = f => rows.filter(f).reduce((s, x) => s + (x.diff || 0), 0);
+  return { ref, rows, ready: !miss.length, realised: sum(x => x.past), projected: sum(x => !x.past), total: sum(() => true), now: FXH[tk] || null }; }
+function fxCard(c, k) { const f = fxSettlement(c, k); if (!f) return ''; const sgn = v => (v > 0 ? '+' : '') + ISK(Math.round(v)), last = k.rows[k.rows.length - 1];
+  if (!f.ready) return `<div class="card" style="margin-top:18px"><div class="card-h"><h2>${L('Gengisuppgjör (EUR)', 'FX settlement (EUR)')}</h2></div><div class="empty">${L('Sæki gengi Seðlabankans…', 'Fetching CBI rates…')}</div></div>`;
+  return `<div class="card flush" style="margin-top:18px"><div class="card-h"><div><h2>${L('Gengisuppgjör (EUR)', 'FX settlement (EUR)')}</h2><div class="small muted">${L('Lánið er gengistryggt: hver gjalddagi er reiknaður á miðgengi Seðlabankans þann dag miðað við viðmiðunargengi samningsins. Mismunurinn safnast upp og er gerður upp með síðustu greiðslunni.', 'The loan is EUR-indexed: each due date is valued at the CBI mid rate that day against the contract reference rate. The difference accumulates and is settled with the final payment.')}</div></div></div>
+    <div style="padding:0 20px 14px"><div class="kpis" style="grid-template-columns:repeat(4,1fr)">
+      ${kpi(L('Viðmiðunargengi', 'Reference rate'), String(f.ref.toFixed(2)).replace('.', ','), L('gengi í dag ', 'rate today ') + (f.now ? f.now.toFixed(2).replace('.', ',') : '—'))}
+      ${kpi(L('Uppsafnað til dagsins', 'Accrued to date'), sgn(f.realised), L('gjaldfallnir gjalddagar', 'due dates passed'))}
+      ${kpi(L('Áætlað á ógjaldfallið', 'Projected on remaining'), sgn(f.projected), L('miðað við gengi dagsins', 'at today’s rate'))}
+      ${kpi(L('Lokagreiðsla með uppgjöri', 'Final payment incl. settlement'), ISK(Math.round(last.rent + f.total)), FMT(last.date) + ' · ' + ISK(last.rent) + ' ' + sgn(f.total), 1)}</div></div>
+    <div class="tbl-wrap"><table><thead><tr><th>#</th><th>${L('Gjalddagi', 'Due date')}</th><th class="right">${L('Miðgengi EUR', 'EUR mid rate')}</th><th class="right">${L('Breyting frá viðmiði', 'Change vs reference')}</th><th class="right">${L('Greiðsla skv. samningi', 'Payment per contract')}</th><th class="right">${L('Gengistryggð greiðsla', 'Indexed payment')}</th><th class="right">${L('Mismunur', 'Difference')}</th></tr></thead><tbody>` +
+    f.rows.map(x => `<tr${x.past ? '' : ' style="opacity:.6"'}><td class="muted">${x.r.i + 1}</td><td class="nowrap">${FMT(x.r.date)}${x.past ? '' : ` <span class="small muted">(${L('áætlað', 'est.')})</span>`}</td><td class="right num">${x.rate.toFixed(2).replace('.', ',')}</td><td class="right num">${PCT(x.rate / f.ref - 1, 2)}</td><td class="right num">${ISK(x.r.rent)}</td><td class="right num">${ISK(Math.round(x.indexed))}</td><td class="right num" style="font-weight:600;color:${x.diff < 0 ? 'var(--bad)' : 'var(--forest)'}">${sgn(x.diff)}</td></tr>`).join('') +
+    `</tbody><tfoot><tr><td></td><td>${L('Samtals', 'Total')}</td><td></td><td></td><td class="right num">${ISK(k.totalRent)}</td><td class="right num">${ISK(Math.round(k.totalRent + f.total))}</td><td class="right num">${sgn(f.total)}</td></tr></tfoot></table></div></div>`; }
 function ctPayments(c, k) {
   let bal = k.totalRent;
   return (k.overdueN ? `<div class="note bad" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px"><span><b>${k.overdueN} ${L('gjalddagar eru ómerktir sem greiddir', 'due dates are not marked as paid')}</b> · ${ISK(k.overdueAmt)}. ${L('Ef greiðslurnar bárust er hægt að merkja þær allar í einu.', 'If these were received you can mark them all at once.')}</span>
@@ -756,7 +781,7 @@ function ctPayments(c, k) {
         <td>${r.paid ? `<span class="pill ok">${L('Greitt', 'Paid')}</span>` : r.overdue ? `<span class="pill bad">${L('Vanskil', 'Overdue')} · ${daysBetween(r.date, today())} d.</span>` : `<span class="pill">${L('Ógjaldfallið', 'Not due')}</span>`}</td>
         <td>${r.paid ? `<input type="date" class="inp" style="width:150px;padding:4px 8px" value="${esc(pd)}" onchange="run(()=>DB.setPaid('${c.id}',${r.i},this.value||'${iso(r.date)}'))"/>` : ''}</td>
         <td class="right"><button class="btn sm ${r.paid ? '' : 'primary'}" onclick="run(()=>DB.setPaid('${c.id}',${r.i},${r.paid ? 'null' : `'${iso(r.date <= today() ? today() : r.date)}'`}))">${r.paid ? L('Afturkalla', 'Undo') : L('Merkja greitt', 'Mark paid')}</button></td></tr>`; }).join('') +
-    `</tbody><tfoot><tr><td></td><td>${L('Samtals', 'Total')}</td><td class="right num">${ISK(k.totalRent)}</td><td class="right num">${ISK(k.totalFees)}</td><td></td><td colspan="3">${L('Innheimt', 'Collected')}: ${ISK(k.collected)}</td></tr></tfoot></table></div></div>`;
+    `</tbody><tfoot><tr><td></td><td>${L('Samtals', 'Total')}</td><td class="right num">${ISK(k.totalRent)}</td><td class="right num">${ISK(k.totalFees)}</td><td></td><td colspan="3">${L('Innheimt', 'Collected')}: ${ISK(k.collected)}</td></tr></tfoot></table></div></div>` + fxCard(c, k);
 }
 function payAllDue(cid) { const c = S.contracts.find(x => x.id === cid), k = calc(c);
   if (!confirm(L(`Merkja ${k.overdueN} gjaldfallnar greiðslur sem greiddar (á gjalddaga)?`, `Mark ${k.overdueN} due payments as paid (on due date)?`))) return;
