@@ -649,6 +649,14 @@ function renewCard(all) { const rs = renewals(all), t = today();
     ${rs.length ? rs.map(({ c, k }) => { const dd = daysBetween(t, k.end); return `<div class="list-row"><div class="grow"><div><b>${esc(c.ref)}</b> · ${esc(c.landlordName)} — ${esc(c.tenantName)}</div><div class="small muted">${dd >= 0 ? L('Síðasti gjalddagi ', 'Last due ') + FMT(k.end) + ' · ' + L('eftir ', 'in ') + dd + L(' daga', ' days') : L('Lauk ', 'Ended ') + FMT(k.end)} · ${k.N} × ${ISK(k.rent)} · ${L('tekjur voru ', 'revenue was ')}${ISK(k.totalFees)}</div></div><button class="btn sm mint" onclick="newQuoteFrom('${c.id}')">${L('Búa til nýtt tilboð', 'Create new offer')} →</button></div>`; }).join('') : `<div class="empty">${L('Engir samningar að renna út á næstunni', 'No contracts ending soon')}</div>`}</div>`; }
 function exportICS() { const all = S.contracts.map(c => ({ c, k: calc(c) })), r = buildICS(all); if (!r.n) return toast(L('Engir gjalddagar framundan', 'No upcoming due dates'));
   download(new Blob([r.text], { type: 'text/calendar;charset=utf-8' }), 'Krita-PPR-gjalddagar.ics'); toast(r.n + L(' áminningar – opnaðu skrána til að setja þær í Outlook', ' reminders – open the file to add them to Outlook')); }
+// Sækir greiðslustöðu úr Notion (afborganalistinn) og merkir greitt hér. Bætir aðeins við – afmerkir aldrei.
+async function syncNotion(silent) { if (DEMO) return;
+  try { const { data, error } = await supa.functions.invoke('notion-payments', { body: {} });
+    if (error || !data || data.error) { store.set('krita_notion', data && data.error === 'not_configured' ? 'off' : 'err'); if (!silent) toast(L('Notion-tenging ekki virk: ', 'Notion sync not active: ') + ((data && data.message) || (error && error.message) || '')); return; }
+    let n = 0; for (const r of data.rows) { if (!r.paid) continue; const c = S.contracts.find(x => refNum(x.ref) === r.ref); if (!c || r.idx < 0 || r.idx >= (c.months || 12)) continue;
+      if ((S.paid[c.id] || {})[r.idx]) continue; await DB.setPaid(c.id, r.idx, r.paidDate || r.due || iso(today())); n++; }
+    store.set('krita_notion', new Date().toISOString()); if (n) { render(); toast(n + L(' greiðslur sóttar úr Notion', ' payments synced from Notion')); } else if (!silent) toast(L('Notion: ekkert nýtt', 'Notion: nothing new'));
+  } catch (e) { console.warn(e); if (!silent) toast(L('Tókst ekki að lesa Notion', 'Could not read Notion')); } }
 async function syncFx(silent) { try { const r = await fetchEurRate(); store.set('krita_fx', String(r.rate)); if ($('fx')) $('fx').value = r.rate; if (!silent) toast(L('Gengi SÍ ', 'CBI rate ') + String(r.rate).replace('.', ',') + ' (' + FMT(r.date) + ')'); } catch (e) { if (!silent) toast(L('Tókst ekki að sækja gengi', 'Could not fetch rate')); } }
 async function fillEur(cid) { const c = S.contracts.find(x => x.id === cid); readDraftFields(c); const sd = c.details.signedDate ? D(c.details.signedDate) : today();
   try { const r = await fetchEurRate(sd > today() ? today() : sd); c.details.eurRate = r.rate.toFixed(2).replace('.', ','); await DB.saveContract(c); render(); toast(L('Miðgengi SÍ ', 'CBI mid rate ') + c.details.eurRate + ' · ' + FMT(r.date)); } catch (e) { toast(L('Tókst ekki að sækja gengi Seðlabankans', 'Could not fetch the rate')); } }
@@ -658,7 +666,7 @@ function pgDash(all) {
   upcoming.sort((a, b) => a.r.date - b.r.date);
   const live = all.filter(x => x.k.state === 'active' || x.k.state === 'overdue');
   return head(L('Yfirlit', 'Overview'), L('Fyrirframgreidd leiga · staðan ', 'Prepaid rent · as of ') + FMT_LONG(t),
-      `<button class="btn" onclick="go('contracts')">${L('Allir samningar', 'All contracts')}</button><button class="btn primary" onclick="newQuote()">+ ${L('Nýtt tilboð', 'New offer')}</button>`) +
+      `<button class="btn" onclick="syncNotion()" title="${L('Les afborganalistann í Notion og merkir greiddar greiðslur. Gerist líka sjálfkrafa þegar síðan opnast.', 'Reads the Notion instalment list and marks paid ones. Also runs when the page opens.')}">${L('Sækja greiðslur úr Notion', 'Sync payments from Notion')}</button><button class="btn" onclick="go('contracts')">${L('Allir samningar', 'All contracts')}</button><button class="btn primary" onclick="newQuote()">+ ${L('Nýtt tilboð', 'New offer')}</button>`) +
     `<div class="kpis">
       ${kpi(L('Áunnar tekjur', 'Earned revenue'), MILL(p.earned), L('af ', 'of ') + MILL(p.fees) + L(' samningsbundnum', ' contracted'), 1)}
       ${kpi(L('Útgreitt til leigusala', 'Paid out'), MILL(p.payout), p.n + L(' samningar, ', ' contracts, ') + p.active + L(' virkir', ' active'))}
@@ -1016,7 +1024,7 @@ async function saveNewPw() { const a = $('np1').value, b = $('np2').value, err =
   closeModal(); history.replaceState(null, '', location.pathname); toast(L('Nýtt lykilorð vistað', 'New password saved')); }
 async function logout() { if (supa) await supa.auth.signOut(); location.reload(); }
 async function start() { $('login').style.display = 'none'; $('shell').classList.remove('hide');
-  try { await DB.load(); } catch (e) { $('main').innerHTML = `<div class="note bad">${L('Ekki tókst að sækja gögn: ', 'Could not load data: ')}${esc(e.message || e)}</div>`; return; } render(); if (!DEMO) syncFx(true); }
+  try { await DB.load(); } catch (e) { $('main').innerHTML = `<div class="note bad">${L('Ekki tókst að sækja gögn: ', 'Could not load data: ')}${esc(e.message || e)}</div>`; return; } render(); if (!DEMO) { syncFx(true); syncNotion(true); } }
 function setLang() { LANG = LANG === 'is' ? 'en' : 'is'; store.set('krita_lang', LANG); render(); }
 document.addEventListener('mousemove', e => { const el = e.target.closest && e.target.closest('[data-tip]'), tip = $('tip'); if (!tip) return; if (!el) { tip.style.display = 'none'; return; } tip.innerHTML = el.getAttribute('data-tip'); tip.style.display = 'block'; tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 10) + 'px'; tip.style.top = (e.clientY - tip.offsetHeight - 12) + 'px'; });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
