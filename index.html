@@ -374,7 +374,6 @@ const CL = [
   { id:'loan_signed',      g:'docs',   req:1, file:1, is:'Samningur undirritaður', en:'Agreement signed', d:'Ásamt framsals- og veðsetningartilkynningu (fylgiskjöl 1 og 2)', de:'Incl. assignment and pledge notices' },
   { id:'eur_rate',         g:'payout', req:0, file:0, is:'Viðmiðunargengi EUR skráð', en:'EUR reference rate recorded' },
   { id:'payout',           g:'payout', req:1, file:0, is:'Útborgun til leigusala framkvæmd', en:'Payout to landlord made' },
-  { id:'claims',           g:'payout', req:1, file:0, is:'Kröfur stofnaðar í netbanka', en:'Claims created in online bank' },
   { id:'admin',            g:'payout', req:0, file:0, is:'Skráð í Kríta admin', en:'Registered in Kríta admin' },
 ];
 const CL_BY = Object.fromEntries(CL.map(i => [i.id, i]));
@@ -783,7 +782,7 @@ function flow(c, k) {
     if (cur === 1) { title = L('Klára áreiðanleikakönnun', 'Complete due diligence'); sub = ddMiss.length + L(' atriði eftir: ', ' items left: ') + ddMiss.slice(0, 4).map(i => CL_BY[i].code + ' ' + L(CL_BY[i].is, CL_BY[i].en)).join(' · ') + (ddMiss.length > 4 ? ' …' : ''); btns = B(L('Opna gátlista', 'Open checklist'), `setTab('gatlisti')`, 'primary') + B(L('Samningsdrög', 'Draft'), `setTab('samningur')`) + activate; }
     else if (cur === 2) { const miss = DRAFT_REQ.filter(f => !clean(d[f])); title = L('Búa til samningsdrög', 'Generate the draft agreement'); sub = miss.length ? miss.length + L(' reiti vantar í samninginn (t.d. gengi og heimilisföng)', ' fields missing for the agreement') : L('Allar upplýsingar til staðar – drögin eru einn smellur', 'All details present – one click'); btns = B(L('Fara í samningsdrög', 'Go to draft'), `setTab('samningur')`, 'primary') + activate; }
     else if (cur === 3) { title = L('Senda í undirritun og vista undirritaðan samning', 'Send for signature and file the signed agreement'); sub = L('Hladdu upp undirritaða samningnum ásamt framsals- og veðsetningartilkynningu – gátlistinn hakast sjálfkrafa', 'Upload the signed agreement with the notices – the checklist ticks itself'); btns = B(L('Hlaða upp undirrituðum samningi', 'Upload signed agreement'), `pickFiles('${id}','loan_signed')`, 'primary') + activate; }
-    else { title = L('Greiða út til leigusala', 'Pay out to the landlord'); sub = ISK(k.payout) + L(' til ', ' to ') + c.landlordName + L(' · stofna kröfur í netbanka og skrá í Kríta admin', ' · create claims in the bank and register in Kríta admin'); btns = B(L('Skrá útborgun og virkja samning', 'Record payout & activate'), `markPayout('${id}')`, 'primary'); }
+    else { title = L('Greiða út til leigusala', 'Pay out to the landlord'); sub = ISK(k.payout) + L(' til ', ' to ') + c.landlordName + L(' · muna að skrá í Kríta admin', ' · remember to register in Kríta admin'); btns = B(L('Skrá útborgun og virkja samning', 'Record payout & activate'), `markPayout('${id}')`, 'primary'); }
   } else { const nx = nextOf(c), nq = nextQuoteOf(c), near = daysBetween(today(), k.end) <= 90, r = k.rows.find(y => !y.paid);
     const renew = nx ? B(L('Opna ', 'Open ') + esc(nx.ref), `go('contract','${nx.id}')`) : nq ? B(L('Opna endurnýjunartilboð', 'Open renewal offer'), `go('quoteEdit','${nq.id}')`) : B(L('Bjóða endurnýjun', 'Offer renewal'), `newQuoteFrom('${id}')`, k.state === 'done' ? 'primary' : 'mint');
     if (k.state === 'overdue') { title = k.overdueN + L(' gjalddagar ógreiddir', ' payments overdue') + ' · ' + ISK(k.overdueAmt); sub = L('Elsti gjalddagi ', 'Oldest due ') + FMT(k.firstOverdue.date); btns = B(L('Senda áminningu', 'Send reminder'), `reminder('${id}')`, 'primary') + B(L('Skrá greiðslu', 'Record payment'), `setTab('greidslur')`) + (near ? renew : ''); }
@@ -798,6 +797,12 @@ function markPayout(cid) { const c = S.contracts.find(x => x.id === cid), k = ca
   if (!confirm(L(`Skrá útborgun ${ISK(k.payout)} til ${c.landlordName} í dag og virkja samning ${c.ref}?`, `Record payout of ${ISK(k.payout)} to ${c.landlordName} today and activate ${c.ref}?`))) return;
   c.status = 'active'; c.details = Object.assign({}, d, { signedDate: d.signedDate || iso(today()) });
   run(async () => { await DB.saveContract(c); await DB.setCheck(cid, 'payout', { status: 'done', date: iso(today()) }); if (clean(d.eurRate)) await DB.setCheck(cid, 'eur_rate', { status: 'done', date: iso(today()) }); }, L('Útborgun skráð – samningur virkur', 'Payout recorded – contract active')); }
+/* Hakar sjálfkrafa við gátlistaatriði sem skjal er komið á, og við gengið ef það er skráð */
+async function autoTick(silent) { let n = 0; const open = (cid, it) => !['done', 'na'].includes(((S.checks[cid] || {})[it] || {}).status);
+  for (const c of S.contracts) { const seen = new Set();
+    for (const f of S.files) if (f.contract_id === c.id && f.item_id && CL_BY[f.item_id] && !seen.has(f.item_id) && open(c.id, f.item_id)) { seen.add(f.item_id); await DB.setCheck(c.id, f.item_id, { status: 'done', date: iso(f.created_at ? new Date(f.created_at) : today()) }); n++; }
+    if (clean((c.details || {}).eurRate) && open(c.id, 'eur_rate')) { await DB.setCheck(c.id, 'eur_rate', { status: 'done', date: iso(today()) }); n++; } }
+  if (n) { render(); if (!silent) toast(n + L(' atriði hökuð sjálfkrafa', ' items ticked automatically')); } return n; }
 async function carryOver(fromId, toId) { const from = S.contracts.find(x => x.id === fromId); if (!from) return 0; const o = S.checks[fromId] || {}; let n = 0;
   for (const it of CARRY) { const cur = (S.checks[toId] || {})[it] || {}; if (cur.status === 'done') continue; let copied = 0;
     for (const f of S.files.filter(y => y.contract_id === fromId && y.item_id === it)) { try { if (await DB.copyFile(f, toId)) copied++; } catch (e) { console.warn('copyFile', e); } }
@@ -913,7 +918,7 @@ function ctFiles(c, k, cs, files) {
       <button class="btn" onclick="pickFiles('${c.id}',null,'')">${L('Bæta við stökum skjölum', 'Add individual files')}</button></div>` +
     (names.length ? names.map(n => `<div class="folder"><div class="folder-h"><span>📁</span><span>${n ? esc(n) : esc(c.ref) + L(' (rót)', ' (root)')}</span><span class="cnt">${folders[n].length} ${L('skjöl', 'files')}</span></div>` +
       folders[n].sort((a, b) => a.name.localeCompare(b.name, 'is')).map(f => `<div class="file"><span class="ext ${extClass(extOf(f.name))}">${esc(extOf(f.name) || '?')}</span><span class="nm" onclick="openFile('${f.id}')">${esc(f.name)}</span><span class="small muted nowrap">${fmtSize(f.size)}</span>
-        <select title="${L('Gátlistaatriði', 'Checklist item')}" onchange="run(()=>DB.setFileItem(S.files.find(x=>x.id==='${f.id}'),this.value))">${opts(f.item_id)}</select>
+        <select title="${L('Gátlistaatriði', 'Checklist item')}" onchange="run(async()=>{await DB.setFileItem(S.files.find(x=>x.id==='${f.id}'),this.value);await autoTick()})">${opts(f.item_id)}</select>
         <button class="btn ghost sm danger" onclick="delFile('${f.id}')">✕</button></div>`).join('') + '</div>').join('') : `<div class="empty">${L('Engin skjöl enn', 'No documents yet')}</div>`);
 }
 function pickFolder(cid) { const i = document.createElement('input'); i.type = 'file'; i.webkitdirectory = true; i.multiple = true;
@@ -943,7 +948,7 @@ function ctDraft(c, k) {
       <div class="small muted" style="margin-top:12px">${L('Drögin eru byggð á undirrituðum samningi PPR-008. Lestu þau alltaf yfir áður en þau fara í undirritun.', 'Based on the signed PPR-008 agreement. Always review before sending for signature.')}</div></div></div>`;
 }
 function readDraftFields(c) { const d = Object.assign({}, c.details); DRAFT_FIELDS.forEach(f => { const el = $('df-' + f[0]); if (el) d[f[0]] = f[0] === 'guarantorKt' ? fmtKt(el.value) : clean(el.value); }); c.details = d; return c; }
-function saveDraftFields(cid) { const c = S.contracts.find(x => x.id === cid); readDraftFields(c); run(() => DB.saveContract(c), L('Vistað', 'Saved')); }
+function saveDraftFields(cid) { const c = S.contracts.find(x => x.id === cid); readDraftFields(c); run(async () => { await DB.saveContract(c); await autoTick(true); }, L('Vistað', 'Saved')); }
 function makeDraft(cid) { const c = S.contracts.find(x => x.id === cid); readDraftFields(c);
   run(async () => { await DB.saveContract(c); const blob = await buildDraft(c), name = 'Lánssamningur ' + c.ref + ' - drög.docx'; download(blob, name);
     const old = S.files.find(f => f.contract_id === cid && f.folder === '' && f.name === name); if (old) await DB.deleteFile(old);
@@ -1135,7 +1140,7 @@ async function saveNewPw() { const a = $('np1').value, b = $('np2').value, err =
   closeModal(); history.replaceState(null, '', location.pathname); toast(L('Nýtt lykilorð vistað', 'New password saved')); }
 async function logout() { if (supa) await supa.auth.signOut(); location.reload(); }
 async function start() { $('login').style.display = 'none'; $('shell').classList.remove('hide');
-  try { await DB.load(); } catch (e) { $('main').innerHTML = `<div class="note bad">${L('Ekki tókst að sækja gögn: ', 'Could not load data: ')}${esc(e.message || e)}</div>`; return; } render(); if (!DEMO) { syncFx(true); syncNotion(true); } }
+  try { await DB.load(); } catch (e) { $('main').innerHTML = `<div class="note bad">${L('Ekki tókst að sækja gögn: ', 'Could not load data: ')}${esc(e.message || e)}</div>`; return; } render(); run(() => autoTick(true)); if (!DEMO) { syncFx(true); syncNotion(true); } }
 function setLang() { LANG = LANG === 'is' ? 'en' : 'is'; store.set('krita_lang', LANG); render(); }
 document.addEventListener('mousemove', e => { const el = e.target.closest && e.target.closest('[data-tip]'), tip = $('tip'); if (!tip) return; if (!el) { tip.style.display = 'none'; return; } tip.innerHTML = el.getAttribute('data-tip'); tip.style.display = 'block'; tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 10) + 'px'; tip.style.top = (e.clientY - tip.offsetHeight - 12) + 'px'; });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
