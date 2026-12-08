@@ -230,6 +230,14 @@ th.right,td.right{text-align:right}
 .terms{font-size:9.5px;color:var(--g500);line-height:1.5;border-top:1px solid var(--line);padding-top:8px}
 
 @media (max-width:980px){.shell{grid-template-columns:1fr}.side{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;padding:10px}#nav{display:flex;flex-wrap:wrap;gap:2px;flex:1 1 100%}.nav-item span{white-space:nowrap}.nav-item .cnt{margin-left:4px}.demo-flag{margin:0}.side .brand{padding:4px 10px}.side .prod,.side .foot{display:none}.nav-item{width:auto}.main{padding:18px}.g2,.g3,.g32,.form,.form.c3,.form.c4{grid-template-columns:1fr}}
+.srch{position:relative;padding:0 4px 10px}
+.srch input{width:100%;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);color:#fff;border-radius:10px;padding:8px 11px;font-size:13px;outline:none}
+.srch input::placeholder{color:rgba(255,255,255,.55)}.srch input:focus{background:rgba(255,255,255,.14);border-color:var(--bright)}
+#srchRes{position:absolute;left:4px;top:42px;width:380px;z-index:80;background:#fff;color:var(--ink);border-radius:12px;box-shadow:0 18px 50px -12px rgba(17,24,39,.45);overflow:hidden}
+#srchRes:empty{display:none}
+.srch-r{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;cursor:pointer;border-bottom:1px solid var(--g100)}.srch-r:last-child{border:0}.srch-r.on,.srch-r:hover{background:var(--tint)}
+.srch-t{flex:none;width:68px;font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--forest);padding-top:2px}
+.srch-a{font-weight:600;font-size:13px}.srch-b{font-size:12px;color:var(--g500)}.srch-none{padding:12px;color:var(--g500);font-size:13px}
 /* Aðstoðarmaður */
 #aiFab{position:fixed;right:22px;bottom:22px;z-index:60;display:flex;align-items:center;gap:8px;background:var(--forest);color:#fff;border:0;border-radius:999px;padding:12px 18px;font-weight:600;cursor:pointer;box-shadow:0 10px 30px -10px rgba(8,82,76,.6)}
 #aiFab:hover{background:var(--forest-2)}#aiFab svg{width:20px;height:20px}#aiFab.hide{display:none}
@@ -966,7 +974,8 @@ function ctFiles(c, k, cs, files) {
       <div style="font-weight:700;color:var(--ink);margin-bottom:4px">${L('Skjöl samnings', 'Contract documents')} ${esc(c.ref)}</div>
       <div class="small" style="margin-bottom:12px">${L('Sama möppuskipan og í OneDrive. Veldu PPR-möppuna og allar skrár og undirmöppur flytjast inn og flokkast sjálfkrafa í gátlistann.', 'Same folder structure as OneDrive. Pick the PPR folder and all files and subfolders are imported and classified into the checklist.')}</div>
       <button class="btn primary" onclick="pickFolder('${c.id}')">${L('Flytja inn möppu úr OneDrive', 'Import folder from OneDrive')}</button>
-      <button class="btn" onclick="pickFiles('${c.id}',null,'')">${L('Bæta við stökum skjölum', 'Add individual files')}</button></div>` +
+      <button class="btn" onclick="pickFiles('${c.id}',null,'')">${L('Bæta við stökum skjölum', 'Add individual files')}</button>
+      <button class="btn" title="${L('Býr til möppu samningsins í OneDrive og vistar öll skjölin þar', 'Creates the contract folder in OneDrive and saves all documents there')}" onclick="odSave('${c.id}')">${L('Vista í OneDrive', 'Save to OneDrive')}</button></div>` +
     (names.length ? names.map(n => `<div class="folder"><div class="folder-h"><span>📁</span><span>${n ? esc(n) : esc(c.ref) + L(' (rót)', ' (root)')}</span><span class="cnt">${folders[n].length} ${L('skjöl', 'files')}</span></div>` +
       folders[n].sort((a, b) => a.name.localeCompare(b.name, 'is')).map(f => `<div class="file"><span class="ext ${extClass(extOf(f.name))}">${esc(extOf(f.name) || '?')}</span><span class="nm" onclick="openFile('${f.id}')">${esc(f.name)}</span><span class="small muted nowrap">${fmtSize(f.size)}</span>
         <select title="${L('Gátlistaatriði', 'Checklist item')}" onchange="run(async()=>{await DB.setFileItem(S.files.find(x=>x.id==='${f.id}'),this.value);await autoTick()})">${opts(f.item_id)}</select>
@@ -1371,7 +1380,7 @@ async function aiSend(text) { text = (text || '').trim(); if (AI.busy || (!text 
   catch (e) { AI.busy = false; AI.pending = files; aiRender(); return toast('Gat ekki lesið skjal: ' + e.message); }
   const cur = V.page === 'contract' ? S.contracts.find(c => c.id === V.id) : null, q = /^quote/.test(V.page) && V.id ? S.quotes.find(x => x.id === V.id) : null;
   content.push({ type: 'text', text: (text || 'Sjá meðfylgjandi skjöl.') + `\n\n(Samhengi: dagurinn í dag er ${iso(today())}.${cur ? ' Notandi er að skoða samning ' + cur.ref + '.' : ''}${q ? ' Notandi er að skoða tilboð ' + quoteRef(q) + ' (quote_id ' + q.id + ').' : ''})` });
-  AI.msgs.push({ role: 'user', content }); AI.view.push({ k: 'user', t: text || 'Sjá meðfylgjandi skjöl.', files: names }); aiRender(); await aiLoop(); }
+  AI.view.push({ k: 'user', t: text || 'Sjá meðfylgjandi skjöl.', files: names }); if (!AI.msgs.length && AI.restored) { const tr = aiTranscript(); if (tr) content.unshift({ type: 'text', text: tr }); } AI.restored = false; AI.msgs.push({ role: 'user', content }); aiRender(); await aiLoop(); }
 async function aiLoop() { AI.busy = true; AI.failed = false; aiRender();
   try { for (let step = 0; step < 30; step++) {
       if (!window.AI_MOCK && (DEMO || !supa)) throw new Error('Aðstoðarmaðurinn er ekki virkur í sýniham');
@@ -1391,7 +1400,7 @@ async function aiLoop() { AI.busy = true; AI.failed = false; aiRender();
   catch (e) { console.warn(e); AI.failed = true; AI.view.push({ k: 'err', t: e.message || String(e) }); }
   AI.busy = false; AI.status = ''; aiRender(); }
 const AI_LABEL = { get_overview: 'Sæki yfirlit…', get_contract: 'Skoða samning…', read_file: 'Les skjal…', save_uploads: 'Vista skjöl…', classify_file: 'Flokka skjal…', create_quote: 'Stofna tilboð…', create_renewal_quote: 'Bý til endurnýjunartilboð…', accept_quote: 'Stofna samning…', update_contract: 'Uppfæri samning…', mark_paid: 'Skrái greiðslu…', set_check: 'Uppfæri gátlista…', activate_contract: 'Skrái útborgun…', generate_draft: 'Bý til samningsdrög…', get_draft_text: 'Les samningsdrög…', fetch_eur_rate: 'Sæki gengi…', validate_kennitala: 'Athuga kennitölu…', draft_email: 'Sem tölvupóst…', open_page: 'Opna síðu…' };
-function aiReset() { if (AI.busy) return; AI.msgs = []; AI.view = []; AI.pending = []; AI.uploads = []; AI.failed = false; aiRender(); }
+function aiReset() { if (AI.busy) return; AI.restored = false; AI.msgs = []; AI.view = []; AI.pending = []; AI.uploads = []; AI.failed = false; aiRender(); }
 
 /* ---------- Viðmót ---------- */
 function aiMd(s) { const inl = t => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>'); const lines = String(s).split('\n'), out = []; let i = 0;
@@ -1403,7 +1412,7 @@ function aiMd(s) { const inl = t => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>'
     if (!l.trim()) { i++; continue; }
     const p = []; while (i < lines.length && lines[i].trim() && !/^#{1,4}\s/.test(lines[i]) && !/^\s*([-*•]|\d+[.)])\s+/.test(lines[i]) && !/^\s*\|.*\|\s*$/.test(lines[i])) p.push(lines[i++]); out.push(`<p>${p.map(inl).join('<br>')}</p>`); }
   return out.join(''); }
-function aiInit() { if ($('aiFab')) return; const w = document.createElement('div');
+function aiInit() { if ($('aiFab')) return; srchInit(); aiLoadChat(); const w = document.createElement('div');
   w.innerHTML = `<button id="aiFab" class="no-print" onclick="aiToggle()" title="Aðstoðarmaður"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H7l-4 3v-6.5A8 8 0 1 1 21 12z"/><path d="M9 11h.01M13 11h.01M17 11h.01"/></svg><span>Aðstoðarmaður</span></button>
     <aside id="aiPanel" class="no-print"><div class="ai-top"><div><b>Aðstoðarmaður</b><div class="small" style="opacity:.75">Les skjöl, svarar um safnið og framkvæmir aðgerðir</div></div><div style="display:flex;gap:6px"><button class="ai-x" title="Nýtt spjall" onclick="aiReset()">Nýtt</button><button class="ai-x" title="Loka" onclick="aiToggle()">✕</button></div></div>
       <div id="aiLog"></div>
@@ -1428,9 +1437,73 @@ function aiRender() { const log = $('aiLog'); if (!log) return;
       : m.k === 'mail' ? `<div class="ai-mail"><div class="small muted">Drög að tölvupósti${m.to ? ' til ' + esc(m.to) : ''}</div><div><b>${esc(m.sub)}</b></div><div class="ai-mailb">${esc(m.body).replace(/\n/g, '<br>')}</div><div class="actions" style="margin-top:8px"><a class="btn sm primary" href="mailto:${encodeURIComponent(m.to)}?subject=${encodeURIComponent(m.sub)}&body=${encodeURIComponent(m.body)}">Opna í póstforriti</a><button class="btn sm" onclick="navigator.clipboard.writeText(this.closest('.ai-mail').querySelector('.ai-mailb').innerText);toast('Afritað')">Afrita texta</button></div></div>`
       : `<div class="ai-err">${esc(m.t)}${AI.failed && m === AI.view[AI.view.length - 1] ? ` <button class="btn sm" onclick="AI.view.pop();aiLoop()">Reyna aftur</button>` : ''}</div>`).join('') +
     (AI.busy ? `<div class="ai-busy"><i></i><i></i><i></i><span>${esc(AI.status || 'Hugsa…')}</span></div>` : '');
-  log.scrollTop = log.scrollHeight;
+  log.scrollTop = log.scrollHeight; aiSaveChat();
   $('aiPend').innerHTML = AI.pending.map((f, i) => `<span class="chip">${esc(f.name)} <b style="cursor:pointer" onclick="AI.pending.splice(${i},1);aiRender()">✕</b></span>`).join('');
   $('aiGo').disabled = AI.busy; }
+
+/* ---------- Spjallið geymt milli heimsókna ---------- */
+function aiSaveChat() { try { store.set('krita_ai_chat', JSON.stringify(AI.view.filter(m => m.k !== 'err').slice(-150))); } catch (e) { /* fullt geymslupláss */ } }
+function aiLoadChat() { try { const v = JSON.parse(store.get('krita_ai_chat', '[]')); if (Array.isArray(v) && v.length) { AI.view = v; AI.restored = true; } } catch (e) { /* skemmd gögn */ } }
+/* Eftir endurhleðslu er fyrra samtal sent sem texti; skjöl og tólasvör fylgja ekki */
+function aiTranscript() { const t = AI.view.slice(0, -1).map(m => m.k === 'user' ? 'NOTANDI: ' + m.t + (m.files && m.files.length ? ' [skjöl: ' + m.files.join(', ') + ']' : '') : m.k === 'ai' ? 'AÐSTOÐARMAÐUR: ' + m.t : m.k === 'act' ? '(aðgerð: ' + m.t + ')' : m.k === 'mail' ? '(póstdrög: ' + m.sub + ')' : '').filter(x => x).join('\n');
+  return t ? '(Fyrra samtal við notanda, endurheimt eftir endurhleðslu síðunnar. Skjöl sem hlaðið var upp þá og gögn sem þú sóttir fylgja ekki; sæktu þau aftur með tólunum ef þarf.)\n' + t.slice(-14000) : ''; }
+
+/* ---------- Leit ---------- */
+function srchInit() { if ($('srch')) return; const w = document.createElement('div'); w.className = 'srch';
+  w.innerHTML = `<input id="srch" type="search" autocomplete="off" placeholder="Leita…  ( / )" oninput="srchRun(this.value)" onfocus="srchRun(this.value)" onkeydown="srchKey(event)"/><div id="srchRes"></div>`;
+  $('nav').parentNode.insertBefore(w, $('nav'));
+  document.addEventListener('keydown', e => { if ((e.key === '/' || (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey))) && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '')) { e.preventDefault(); $('srch').focus(); $('srch').select(); } });
+  document.addEventListener('click', e => { if (!e.target.closest('.srch')) $('srchRes').innerHTML = ''; }); }
+const srchNorm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ð/g, 'd').replace(/þ/g, 'th').replace(/æ/g, 'ae');
+function srchFind(qs) { const words = srchNorm(qs).split(/\s+/).filter(x => x), digits = qs.replace(/\D/g, ''), res = [];
+  if (!words.length) return res;
+  const hit = (...f) => { const h = srchNorm(f.join(' ')), hd = h.replace(/[^a-z0-9 ]/g, ''); return words.every(w => h.includes(w) || (/^\d+$/.test(w.replace(/-/g, '')) && hd.replace(/ /g, '').includes(w.replace(/-/g, '')))); };
+  S.contracts.slice().sort((a, b) => refNum(b.ref) - refNum(a.ref)).forEach(c => { const d = c.details || {}; if (hit(c.ref, c.landlordName, c.landlordKt, c.tenantName, c.tenantKt, c.address, d.guarantorName, d.guarantorKt, d.property, c.notes)) res.push({ t: 'Samningur', a: c.ref + ' · ' + c.landlordName, b: [c.tenantName, c.address].filter(x => x).join(' · '), go: `go('contract','${c.id}')` }); });
+  S.quotes.forEach(x => { if (!S.contracts.some(c => c.id === 'lq_' + x.id) && hit(quoteRef(x), x.landlordName, x.landlordKt, x.tenantName, x.tenantKt, x.propertyAddress)) res.push({ t: 'Tilboð', a: quoteRef(x) + ' · ' + x.landlordName, b: [x.tenantName, x.propertyAddress].filter(x => x).join(' · '), go: `go('quoteView','${x.id}')` }); });
+  S.clients.forEach(c => { if (hit(c.name, c.kt, c.email, c.contactName, c.contactEmail)) res.push({ t: 'Leigusali', a: c.name, b: [c.kt, c.contactName].filter(x => x).join(' · '), go: `go('clients')` }); });
+  S.files.forEach(f => { if (res.length < 40 && hit(f.name, f.folder)) { const c = S.contracts.find(x => x.id === f.contract_id); if (c) res.push({ t: 'Skjal', a: f.name, b: c.ref + (f.folder ? ' · ' + f.folder : ''), go: `go('contract','${c.id}','skjol')` }); } });
+  return res.slice(0, 12); }
+function srchRun(qs) { const r = srchFind(qs), el = $('srchRes'); el._r = r; el._i = 0;
+  el.innerHTML = !qs.trim() ? '' : r.length ? r.map((x, i) => `<div class="srch-r ${i ? '' : 'on'}" onclick="srchGo(${i})"><span class="srch-t">${x.t}</span><div><div class="srch-a">${esc(x.a)}</div><div class="srch-b">${esc(x.b)}</div></div></div>`).join('') : `<div class="srch-none">Ekkert fannst</div>`; }
+function srchGo(i) { const el = $('srchRes'), x = (el._r || [])[i]; if (!x) return; el.innerHTML = ''; $('srch').value = ''; $('srch').blur(); new Function(x.go)(); }
+function srchKey(e) { const el = $('srchRes'), n = (el._r || []).length; if (e.key === 'Escape') { el.innerHTML = ''; e.target.blur(); return; } if (!n) return;
+  if (e.key === 'Enter') { e.preventDefault(); return srchGo(el._i || 0); } if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return; e.preventDefault();
+  el._i = ((el._i || 0) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; [...el.children].forEach((c, i) => c.classList.toggle('on', i === el._i)); }
+
+/* ---------- Vista skjöl samnings í OneDrive-möppuna (samstillta mappan á tölvunni) ---------- */
+const OD = { dir: null };
+const odIdb = (mode, fn) => new Promise((res, rej) => { const o = indexedDB.open('krita_ppr', 1); o.onupgradeneeded = () => o.result.createObjectStore('kv'); o.onerror = () => rej(o.error);
+  o.onsuccess = () => { const tx = o.result.transaction('kv', mode), r = fn(tx.objectStore('kv')); tx.oncomplete = () => res(r.result); tx.onerror = () => rej(tx.error); }; });
+const odPerm = async (h, ask) => { if (!h.queryPermission) return true; if ((await h.queryPermission({ mode: 'readwrite' })) === 'granted') return true; return ask ? (await h.requestPermission({ mode: 'readwrite' })) === 'granted' : false; };
+async function odDir(ask) { if (!OD.dir) { try { OD.dir = await odIdb('readonly', s => s.get('od')); } catch (e) { /* engin geymsla */ } }
+  if (OD.dir && await odPerm(OD.dir, ask)) return OD.dir; if (!ask) return null;
+  if (!window.showDirectoryPicker) throw new Error('Þessi vafri getur ekki skrifað í möppur. Notaðu Chrome eða Edge.');
+  alert('Veldu möppuna „Companies" í OneDrive (Gagnaver Kríta – Documents). Þetta þarf aðeins að gera einu sinni.');
+  OD.dir = await window.showDirectoryPicker({ mode: 'readwrite', id: 'krita-companies' }); try { await odIdb('readwrite', s => s.put(OD.dir, 'od')); } catch (e) { /* man ekki valið */ } return OD.dir; }
+const odSafe = s => String(s || '').replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').replace(/[. ]+$/, '').trim() || 'Ónefnt';
+async function odDirs(h) { const o = []; for await (const [n, e] of h.entries()) if (e.kind === 'directory') o.push([n, e]); return o; }
+async function odHas(h, name) { try { await h.getFileHandle(name); return true; } catch (e) { return false; } }
+async function odExport(cid, ask) { const c = S.contracts.find(x => x.id === cid), root = await odDir(ask); if (!root) throw new Error('OneDrive-mappan hefur ekki verið valin. Smelltu á „Vista í OneDrive" undir Skjöl á samningnum (einu sinni) og reyndu svo aftur.');
+  const kt = (c.landlordKt || '').replace(/\D/g, ''), nm = srchNorm(c.landlordName).replace(/\b(ehf|hf|slf|sf)\b\.?/g, '').replace(/[^a-z0-9]/g, '');
+  const tops = await odDirs(root); let ll = tops.find(([n]) => kt.length === 10 && n.replace(/\D/g, '').includes(kt)) || tops.find(([n]) => nm.length > 3 && srchNorm(n).replace(/[^a-z0-9]/g, '').startsWith(nm));
+  const llName = ll ? ll[0] : odSafe(c.landlordName + (c.landlordKt ? ' - ' + c.landlordKt : '')); const llDir = ll ? ll[1] : await root.getDirectoryHandle(llName, { create: true });
+  const no = refNum(c.ref), re = new RegExp('PPR\\s*-?\\s*0*' + no + '(?!\\d)', 'i'); let refDir = null, parent = llDir, path = llName;
+  for (const [n, h] of await odDirs(llDir)) { if (re.test(n)) { refDir = h; path += '/' + n; break; } for (const [n2, h2] of await odDirs(h)) if (re.test(n2)) { refDir = h2; parent = h; path += '/' + n + '/' + n2; break; } if (refDir) break; }
+  let created = false; if (!refDir) { parent = await llDir.getDirectoryHandle('Loan documentation', { create: true }); refDir = await parent.getDirectoryHandle(c.ref, { create: true }); path += '/Loan documentation/' + c.ref; created = true;
+    for (const i of CL) if (i.code) await refDir.getDirectoryHandle(odSafe(itemFolder(i.id)), { create: true });
+    for (const n of ['KYC', 'Contracts']) await llDir.getDirectoryHandle(n, { create: true }); }
+  let written = 0, skipped = 0; const failed = [];
+  for (const f of S.files.filter(x => x.contract_id === cid)) { try { const parts = (f.folder || '').split('/').map(odSafe).filter(x => f.folder && x); let dir = refDir;
+      if (parts.length) { let base = null; for (const b of [refDir, parent, llDir]) { try { base = await b.getDirectoryHandle(parts[0]); break; } catch (e) { /* ekki hér */ } }
+        dir = base || await (/^(KYC|Contracts)$/i.test(parts[0]) ? llDir : refDir).getDirectoryHandle(parts[0], { create: true }); for (const p of parts.slice(1)) dir = await dir.getDirectoryHandle(p, { create: true }); }
+      const name = odSafe(f.name); if (await odHas(dir, name)) { skipped++; continue; }
+      let blob = f._blob; if (!blob) { const r = await fetch(await DB.fileUrl(f)); if (!r.ok) throw new Error('sótt ' + r.status); blob = await r.blob(); }
+      const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(blob); await w.close(); written++; } catch (e) { console.warn('od', f.name, e); failed.push(f.name); } }
+  return { folder: path, folder_created: created, files_written: written, files_already_there: skipped, failed }; }
+async function odSave(cid) { try { toast('Vista í OneDrive…'); const r = await odExport(cid, true); toast(`${r.files_written} skjöl vistuð í ${r.folder} · ${r.files_already_there} voru þegar til${r.failed.length ? ' · ' + r.failed.length + ' mistókust' : ''}`); } catch (e) { if (e.name !== 'AbortError') toast(e.message || String(e)); } }
+AI_TOOLS.push({ name: 'save_to_onedrive', description: 'Býr til möppu samningsins í OneDrive (Companies/<leigusali – kt>/Loan documentation/<PPR-nr> með undirmöppum A–J, auk KYC og Contracts) ef hún er ekki til og vistar þar öll skjöl samningsins. Skjöl sem þegar eru þar eru látin vera. Virkar aðeins ef notandi hefur einu sinni valið OneDrive-möppuna í þessum vafra.', input_schema: { type: 'object', properties: { ref: { type: 'string' } }, required: ['ref'], additionalProperties: false } });
+AI_RUN.save_to_onedrive = async a => { const c = aiFindC(a.ref), r = await odExport(c.id, false); aiAct(`${c.ref}: ${r.files_written} skjöl vistuð í OneDrive (${r.folder})`); return r; };
+AI_LABEL.save_to_onedrive = 'Vista í OneDrive…';
 
 </script>
 </body>
