@@ -635,12 +635,14 @@ function demoData() {
 'use strict';
 /* ================= Kríta PPR – viðmót ================= */
 let V = { page: 'dash', id: null, tab: 'yfirlit' };
+const ME = { id: null, admin: false };
 let QE = null;            // tilboð í vinnslu
 let QSEL = new Set();     // valin tilboð (prentun)
 const $ = id => document.getElementById(id);
 const IC = {
   dash:'<path d="M3 12l9-8 9 8"/><path d="M5 10v10h14V10"/>', contracts:'<path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4M10 12h6M10 16h6"/>',
   quotes:'<path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/>', revenue:'<path d="M4 19V5M4 19h16"/><path d="M8 16v-5M12 16V8M16 16v-8"/>',
+  users:'<circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/>',
   clients:'<circle cx="9" cy="8" r="3.2"/><path d="M3 20c.6-3.6 3-5.4 6-5.4s5.4 1.8 6 5.4"/><path d="M16 5.2a3.2 3.2 0 010 5.6M18 14.9c1.6.8 2.6 2.4 3 5.1"/>',
 };
 const icon = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
@@ -660,13 +662,13 @@ function render() {
   const overdue = all.filter(x => x.k.state === 'overdue').length;
   const openQ = S.quotes.filter(x => x.status !== 'accepted' && x.status !== 'rejected').length;
   const nav = [['dash', L('Yfirlit', 'Overview'), ''], ['contracts', L('Samningar', 'Contracts'), overdue ? `<span class="cnt alert">${overdue}</span>` : `<span class="cnt">${S.contracts.length}</span>`],
-    ['quotes', L('Tilboð', 'Offers'), openQ ? `<span class="cnt">${openQ}</span>` : ''], ['revenue', L('Tekjur', 'Revenue'), ''], ['clients', L('Leigusalar', 'Landlords'), '']];
+    ['quotes', L('Tilboð', 'Offers'), openQ ? `<span class="cnt">${openQ}</span>` : ''], ['revenue', L('Tekjur', 'Revenue'), ''], ['clients', L('Leigusalar', 'Landlords'), '']]; if (ME.admin) nav.push(['users', L('Notendur', 'Users'), '']);
   const cur = V.page === 'contract' ? 'contracts' : /^quote/.test(V.page) ? 'quotes' : V.page;
   $('nav').innerHTML = nav.map(n => `<button class="nav-item ${cur === n[0] ? 'on' : ''}" onclick="go('${n[0]}')">${icon(n[0])}<span>${n[1]}</span>${n[2]}</button>`).join('');
   $('langBtn').textContent = LANG === 'is' ? 'English' : 'Íslenska';
   $('fxLbl').textContent = 'ISK/EUR';
   $('logoutBtn').textContent = L('Skrá út', 'Sign out');
-  const pages = { dash: pgDash, contracts: pgContracts, contract: pgContract, quotes: pgQuotes, quoteEdit: pgQuoteEdit, quoteView: pgQuoteView, revenue: pgRevenue, clients: pgClients };
+  const pages = { dash: pgDash, contracts: pgContracts, contract: pgContract, quotes: pgQuotes, quoteEdit: pgQuoteEdit, quoteView: pgQuoteView, revenue: pgRevenue, clients: pgClients, users: pgUsers };
   $('main').innerHTML = (pages[V.page] || pgDash)(all);
   if (V.page === 'quoteEdit') qeUpdate();
 }
@@ -1215,7 +1217,7 @@ async function saveNewPw() { const a = $('np1').value, b = $('np2').value, err =
   closeModal(); history.replaceState(null, '', location.pathname); toast(L('Nýtt lykilorð vistað', 'New password saved')); }
 async function logout() { if (supa) await supa.auth.signOut(); location.reload(); }
 async function start() { $('login').style.display = 'none'; $('shell').classList.remove('hide');
-  try { await DB.load(); } catch (e) { $('main').innerHTML = `<div class="note bad">${L('Ekki tókst að sækja gögn: ', 'Could not load data: ')}${esc(e.message || e)}</div>`; return; } const h0 = vFromHash(); if (h0 && h0.page !== 'quoteEdit') V = h0; vHist(false); render(); aiInit(); run(() => autoTick(true)); if (!DEMO) { syncFx(true); syncNotion(true); } }
+  try { await DB.load(); } catch (e) { $('main').innerHTML = `<div class="note bad">${L('Ekki tókst að sækja gögn: ', 'Could not load data: ')}${esc(e.message || e)}</div>`; return; } if (DEMO) ME.admin = true; else { try { const { data } = await supa.auth.getUser(); ME.id = data.user.id; ME.admin = (data.user.app_metadata || {}).role === 'admin'; } catch (e) { /* ekki stjórnandi */ } } const h0 = vFromHash(); if (h0 && h0.page !== 'quoteEdit') V = h0; vHist(false); render(); aiInit(); run(() => autoTick(true)); if (!DEMO) { syncFx(true); syncNotion(true); } }
 function setLang() { LANG = LANG === 'is' ? 'en' : 'is'; store.set('krita_lang', LANG); render(); }
 document.addEventListener('mousemove', e => { const el = e.target.closest && e.target.closest('[data-tip]'), tip = $('tip'); if (!tip) return; if (!el) { tip.style.display = 'none'; return; } tip.innerHTML = el.getAttribute('data-tip'); tip.style.display = 'block'; tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 10) + 'px'; tip.style.top = (e.clientY - tip.offsetHeight - 12) + 'px'; });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
@@ -1504,6 +1506,32 @@ async function odSave(cid) { try { toast('Vista í OneDrive…'); const r = awai
 AI_TOOLS.push({ name: 'save_to_onedrive', description: 'Býr til möppu samningsins í OneDrive (Companies/<leigusali – kt>/Loan documentation/<PPR-nr> með undirmöppum A–J, auk KYC og Contracts) ef hún er ekki til og vistar þar öll skjöl samningsins. Skjöl sem þegar eru þar eru látin vera. Virkar aðeins ef notandi hefur einu sinni valið OneDrive-möppuna í þessum vafra.', input_schema: { type: 'object', properties: { ref: { type: 'string' } }, required: ['ref'], additionalProperties: false } });
 AI_RUN.save_to_onedrive = async a => { const c = aiFindC(a.ref), r = await odExport(c.id, false); aiAct(`${c.ref}: ${r.files_written} skjöl vistuð í OneDrive (${r.folder})`); return r; };
 AI_LABEL.save_to_onedrive = 'Vista í OneDrive…';
+
+/* ---------- Notendur (aðeins stjórnendur) ---------- */
+const US = { list: null, err: '', link: null };
+async function usCall(body) { if (DEMO) { const d = US.demo = US.demo || [{ id: 'd1', email: 'demo@krita.is', name: 'Sýninotandi', role: 'admin', created_at: '2026-01-05', last_sign_in_at: new Date().toISOString() }];
+    if (body.action === 'create') { d.push({ id: uid(), email: body.email, name: body.name, role: body.role, created_at: new Date().toISOString(), last_sign_in_at: null }); return { email: body.email, link: 'https://kritappr.vercel.app/#syni-hlekkur' }; }
+    if (body.action === 'link') return { email: d.find(u => u.id === body.id).email, link: 'https://kritappr.vercel.app/#syni-hlekkur' };
+    if (body.action === 'delete') US.demo = d.filter(u => u.id !== body.id); if (body.action === 'set_role') d.find(u => u.id === body.id).role = body.role; return { me: 'd1', users: US.demo }; }
+  const { data, error } = await supa.functions.invoke('users', { body }); if (error) throw new Error(error.message || 'Náði ekki sambandi'); if (!data || data.error) throw new Error((data && data.error) || 'Tómt svar'); return data; }
+async function usLoad() { try { const r = await usCall({ action: 'list' }); US.list = r.users.sort((a, b) => (a.created_at < b.created_at ? -1 : 1)); US.me = r.me; US.err = ''; } catch (e) { US.list = []; US.err = e.message; } if (V.page === 'users') render(); }
+function pgUsers() { if (!ME.admin) return head('Notendur') + `<div class="note bad">Aðeins stjórnendur hafa aðgang að þessari síðu.</div>`; if (!US.list) { usLoad(); return head('Notendur', 'Sæki…'); }
+  const lk = US.link;
+  return head('Notendur', US.list.length + ' notendur með aðgang að PPR-vefnum', `<button class="btn primary" onclick="usNew()">+ Nýr notandi</button>`) + (US.err ? `<div class="note bad">${esc(US.err)}</div>` : '') +
+    (lk ? `<div class="card" style="border-color:var(--forest)"><div class="card-h"><div><h2>Hlekkur fyrir ${esc(lk.email)}</h2><div class="small muted">Sendu þennan hlekk á viðkomandi. Þar velur hann sér lykilorð sjálfur og skráist inn. Hlekkurinn virkar einu sinni og rennur út eftir stutta stund; ef hann er útrunninn býrðu til nýjan með „Nýr hlekkur".</div></div></div>
+      <div style="padding:0 20px 18px"><input id="usLink" readonly value="${esc(lk.link)}" onclick="this.select()" style="width:100%;font-size:12px;padding:9px 11px;border:1px solid var(--g300);border-radius:8px"/>
+      <div class="actions" style="margin-top:10px"><button class="btn primary" onclick="navigator.clipboard.writeText($('usLink').value);toast('Hlekkur afritaður')">Afrita hlekk</button><a class="btn" href="mailto:${encodeURIComponent(lk.email)}?subject=${encodeURIComponent('Aðgangur að PPR-vef Kríta')}&body=${encodeURIComponent('Sæl/l,\n\nÞú hefur fengið aðgang að PPR-vef Kríta. Smelltu á hlekkinn hér að neðan til að velja þér lykilorð:\n\n' + lk.link + '\n\nEftir það skráir þú þig inn á https://kritappr.vercel.app/ með netfanginu þínu.\n\nKveðja')}">Opna í póstforriti</a><button class="btn ghost" onclick="US.link=null;render()">Loka</button></div></div></div>` : '') +
+    `<div class="card flush"><div class="tbl-wrap"><table><thead><tr><th>Nafn</th><th>Netfang</th><th>Hlutverk</th><th>Stofnaður</th><th>Síðast inni</th><th></th></tr></thead><tbody>` +
+    US.list.map(u => { const self = u.id === US.me; return `<tr><td><b>${esc(u.name || '—')}</b>${self ? ' <span class="pill">þú</span>' : ''}</td><td>${esc(u.email)}</td><td>${self ? 'Stjórnandi' : `<select onchange="usDo({action:'set_role',id:'${u.id}',role:this.value},'Hlutverki breytt')"><option value="user" ${u.role === 'user' ? 'selected' : ''}>Notandi</option><option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Stjórnandi</option></select>`}</td><td class="small">${FMT(u.created_at)}</td><td class="small">${u.last_sign_in_at ? FMT(u.last_sign_in_at) : '<span class="pill warn">Hefur ekki skráð sig inn</span>'}</td>
+      <td class="right nowrap">${self ? '' : `<button class="btn sm" onclick="usLink('${u.id}')">Nýr hlekkur</button> <button class="btn sm ghost danger" onclick="usDel('${u.id}')">Eyða</button>`}</td></tr>`; }).join('') + `</tbody></table></div></div>
+    <div class="small muted" style="margin-top:10px">Allir notendur sjá og geta breytt öllum samningum, tilboðum og skjölum. Aðeins stjórnendur geta stofnað og eytt notendum.</div>`; }
+function usNew() { modal('Nýr notandi', `<div class="field"><label>Nafn</label><input id="usName"/></div><div class="field"><label>Netfang</label><input id="usEmail" type="email"/></div><div class="field"><label>Hlutverk</label><select id="usRole"><option value="user">Notandi</option><option value="admin">Stjórnandi (getur stofnað notendur)</option></select></div>
+    <div class="small muted">Ekkert lykilorð er búið til hér. Þú færð hlekk til að senda viðkomandi og hann velur sér lykilorð sjálfur.</div><div class="err" id="usErr"></div>`, `<button class="btn" onclick="closeModal()">Hætta við</button><button class="btn primary" id="usGo" onclick="usCreate()">Stofna notanda</button>`); setTimeout(() => $('usName').focus(), 50); }
+async function usCreate() { const email = $('usEmail').value.trim(), name = clean($('usName').value); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { $('usErr').textContent = 'Netfang vantar eða er ógilt'; return; } $('usGo').disabled = true;
+  try { const r = await usCall({ action: 'create', email, name, role: $('usRole').value }); US.link = { email: r.email, link: r.link }; closeModal(); toast('Notandi stofnaður'); await usLoad(); render(); } catch (e) { $('usErr').textContent = e.message; $('usGo').disabled = false; } }
+async function usDo(body, msg) { try { await usCall(body); if (msg) toast(msg); } catch (e) { toast(e.message); } await usLoad(); render(); }
+async function usLink(id) { try { const r = await usCall({ action: 'link', id }); US.link = { email: r.email, link: r.link }; render(); window.scrollTo(0, 0); } catch (e) { toast(e.message); } }
+function usDel(id) { const u = US.list.find(x => x.id === id); if (confirm(`Eyða notandanum ${u.email}? Hann missir aðgang að vefnum strax.`)) usDo({ action: 'delete', id }, 'Notanda eytt'); }
 
 </script>
 </body>
