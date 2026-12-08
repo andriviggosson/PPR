@@ -978,6 +978,7 @@ function ctFiles(c, k, cs, files) {
   const opts = sel => `<option value="">${L('— óflokkað —', '— unclassified —')}</option>` + CL.filter(i => i.file || i.id === sel).map(i => `<option value="${i.id}" ${sel === i.id ? 'selected' : ''}>${esc(clLabel(i))}</option>`).join('');
   return `<div class="drop" ondragover="event.preventDefault();this.classList.add('drag')" ondragleave="this.classList.remove('drag')" ondrop="event.preventDefault();this.classList.remove('drag');run(()=>attach('${c.id}',null,event.dataTransfer.files,''))">
       <div style="font-weight:700;color:var(--ink);margin-bottom:4px">${L('Skjöl samnings', 'Contract documents')} ${esc(c.ref)}</div>
+      ${(c.details || {}).odFolder ? `<div class="small" style="margin-bottom:6px">📁 OneDrive: <b>${esc(c.details.odFolder)}</b> / Pre paid rent · <a href="#" onclick="odPick('${c.id}');return false">${L('breyta möppu', 'change folder')}</a></div>` : ''}
       <div class="small" style="margin-bottom:12px">${L('Sama möppuskipan og í OneDrive. Veldu PPR-möppuna og allar skrár og undirmöppur flytjast inn og flokkast sjálfkrafa í gátlistann.', 'Same folder structure as OneDrive. Pick the PPR folder and all files and subfolders are imported and classified into the checklist.')}</div>
       <button class="btn primary" onclick="pickFolder('${c.id}')">${L('Flytja inn möppu úr OneDrive', 'Import folder from OneDrive')}</button>
       <button class="btn" onclick="pickFiles('${c.id}',null,'')">${L('Bæta við stökum skjölum', 'Add individual files')}</button>
@@ -1493,28 +1494,49 @@ async function odDir(ask) { if (!OD.dir) { try { OD.dir = await odIdb('readonly'
 const odSafe = s => String(s || '').replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').replace(/[. ]+$/, '').trim() || 'Ónefnt';
 async function odDirs(h) { const o = []; for await (const [n, e] of h.entries()) if (e.kind === 'directory') o.push([n, e]); return o; }
 async function odHas(h, name) { try { await h.getFileHandle(name); return true; } catch (e) { return false; } }
-async function odExport(cid, ask) { const c = S.contracts.find(x => x.id === cid), root = await odDir(ask); if (!root) throw new Error('OneDrive-mappan hefur ekki verið valin. Smelltu á „Vista í OneDrive" undir Skjöl á samningnum (einu sinni) og reyndu svo aftur.');
-  const kt = (c.landlordKt || '').replace(/\D/g, ''), nm = srchNorm(c.landlordName).replace(/\b(ehf|hf|slf|sf)\b\.?/g, '').replace(/[^a-z0-9]/g, '');
-  const tops = await odDirs(root); let ll = tops.find(([n]) => kt.length === 10 && n.replace(/\D/g, '').includes(kt)) || tops.find(([n]) => nm.length > 3 && srchNorm(n).replace(/[^a-z0-9]/g, '').startsWith(nm));
-  const llName = ll ? ll[0] : odSafe(c.landlordName + (c.landlordKt ? ' - ' + c.landlordKt : '')); const llDir = ll ? ll[1] : await root.getDirectoryHandle(llName, { create: true });
-  const no = refNum(c.ref), re = new RegExp('PPR\\s*-?\\s*0*' + no + '(?!\\d)', 'i'); let refDir = null, parent = llDir, path = llName;
-  for (const [n, h] of await odDirs(llDir)) { if (re.test(n)) { refDir = h; path += '/' + n; break; } for (const [n2, h2] of await odDirs(h)) if (re.test(n2)) { refDir = h2; parent = h; path += '/' + n + '/' + n2; break; } if (refDir) break; }
-  let created = false; if (!refDir) { parent = await llDir.getDirectoryHandle('Loan documentation', { create: true }); refDir = await parent.getDirectoryHandle(c.ref, { create: true }); path += '/Loan documentation/' + c.ref; created = true;
-    for (const i of CL) if (i.code) await refDir.getDirectoryHandle(odSafe(itemFolder(i.id)), { create: true });
-    for (const n of ['KYC', 'Contracts']) await llDir.getDirectoryHandle(n, { create: true }); }
+/* Undirmöppur eins og þær heita í OneDrive í dag */
+const OD_SUB = { A: 'A - Tenant check - Payments', B: 'B - Tenant check', C: 'C - Valid ID for landlord', D: 'D - proof of address - landlord', E: 'E - Owner Default registry', F: 'F - Company Default registry - landlord - tenant', G: 'G - KYC', H: 'H - no previous court cases', I: 'I - Property owend by landlord - company the landlord owns', J: 'J - Tenancy contract' };
+const odKey = s => srchNorm(s).replace(/[^a-z0-9]/g, '');
+const odFindDir = (list, name) => { const m = /^([A-J])\s*[-–]/i.exec(name); return list.find(([n]) => odKey(n) === odKey(name)) || (m ? list.find(([n]) => new RegExp('^' + m[1] + '\\s*[-–]', 'i').test(n)) : null); };
+/* Finnur möppu viðskiptavinarins. Býr ALDREI til nýja fyrirtækjamöppu – ef engin passar þarf notandi að velja. */
+async function odCompany(c, root) { const tops = await odDirs(root), kt = (c.landlordKt || '').replace(/\D/g, ''), nm = odKey(c.landlordName.replace(/\b(ehf|hf|slf|sf)\b\.?/ig, '')), saved = (c.details || {}).odFolder;
+  const hit = (saved && tops.find(([n]) => n === saved)) || tops.find(([n]) => kt.length === 10 && n.replace(/\D/g, '').includes(kt)) || tops.find(([n]) => nm.length > 3 && odKey(n).startsWith(nm));
+  return { hit, tops }; }
+async function odSetFolder(c, name) { for (const x of S.contracts) if (x.id === c.id || (c.landlordKt && x.landlordKt === c.landlordKt)) { x.details = Object.assign({}, x.details, { odFolder: name }); await DB.saveContract(x); } }
+async function odExport(cid, ask, folder) { const c = S.contracts.find(x => x.id === cid), root = await odDir(ask); if (!root) throw new Error('OneDrive-mappan hefur ekki verið valin. Smelltu á „Vista í OneDrive" undir Skjöl á samningnum (einu sinni) og reyndu svo aftur.');
+  let { hit, tops } = await odCompany(c, root); if (folder) { hit = tops.find(([n]) => n === folder) || tops.find(([n]) => odKey(n) === odKey(folder)); if (!hit) throw new Error('Mappan „' + folder + '" er ekki til í Companies. Notaðu find_onedrive_folders til að finna rétt heiti.'); await odSetFolder(c, hit[0]); }
+  if (!hit) { const e = new Error(`Engin mappa í Companies passar við ${c.landlordName} (kt. ${c.landlordKt || '—'}). Ný fyrirtækjamappa er aldrei búin til sjálfkrafa; notandi þarf að segja hvaða mappa er rétt.`); e.needFolder = true; throw e; }
+  const llName = hit[0], llDir = hit[1], llSubs = await odDirs(llDir);
+  const pp = llSubs.find(([n]) => /^pre\s*-?\s*paid\s*rent$/i.test(n.trim())), ppDir = pp ? pp[1] : await llDir.getDirectoryHandle('Pre paid rent', { create: true }), ppName = pp ? pp[0] : 'Pre paid rent';
+  const no = refNum(c.ref), re = new RegExp('PPR\\s*-?\\s*0*' + no + '(?!\\d)', 'i'), ex = (await odDirs(ppDir)).find(([n]) => re.test(n)), created = !ex;
+  const refName = ex ? ex[0] : 'PPR - ' + String(no).padStart(3, '0'), refDir = ex ? ex[1] : await ppDir.getDirectoryHandle(refName, { create: true }), path = llName + '/' + ppName + '/' + refName;
+  let refSubs = await odDirs(refDir); for (const i of CL) if (i.code && !odFindDir(refSubs, i.code + ' -')) { await refDir.getDirectoryHandle(OD_SUB[i.code], { create: true }); } refSubs = await odDirs(refDir);
   let written = 0, skipped = 0, renamed = 0; const failed = [], olds = nmOld();
   for (const f of S.files.filter(x => x.contract_id === cid)) { try { const parts = (f.folder || '').split('/').map(odSafe).filter(x => f.folder && x); let dir = refDir;
-      if (parts.length) { let base = null; for (const b of [refDir, parent, llDir]) { try { base = await b.getDirectoryHandle(parts[0]); break; } catch (e) { /* ekki hér */ } }
-        dir = base || await (/^(KYC|Contracts)$/i.test(parts[0]) ? llDir : refDir).getDirectoryHandle(parts[0], { create: true }); for (const p of parts.slice(1)) dir = await dir.getDirectoryHandle(p, { create: true }); }
+      if (parts.length) { const h = odFindDir(refSubs, parts[0]) || (/^(KYC|Contracts)$/i.test(parts[0]) ? odFindDir(llSubs, parts[0]) : null); dir = h ? h[1] : await refDir.getDirectoryHandle(parts[0], { create: true });
+        for (const p of parts.slice(1)) { const h2 = odFindDir(await odDirs(dir), p); dir = h2 ? h2[1] : await dir.getDirectoryHandle(p, { create: true }); } }
       const name = odSafe(f.name); if (await odHas(dir, name)) { skipped++; continue; }
       let moved = false; for (const on of (olds[f.id] || []).map(odSafe)) { if (on === name || !(await odHas(dir, on))) continue; const oh = await dir.getFileHandle(on), of = await oh.getFile(); if (f.size && of.size !== f.size) continue;
         const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(of); await w.close(); await dir.removeEntry(on); moved = true; renamed++; break; } if (moved) continue;
       let blob = f._blob; if (!blob) { const r = await fetch(await DB.fileUrl(f)); if (!r.ok) throw new Error('sótt ' + r.status); blob = await r.blob(); }
       const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(blob); await w.close(); written++; } catch (e) { console.warn('od', f.name, e); failed.push(f.name); } }
   return { folder: path, folder_created: created, files_written: written, files_renamed: renamed, files_already_there: skipped, failed }; }
-async function odSave(cid) { try { toast('Vista í OneDrive…'); const r = await odExport(cid, true); toast(`${r.files_written} skjöl vistuð í ${r.folder}${r.files_renamed ? ' · ' + r.files_renamed + ' endurnefnd' : ''} · ${r.files_already_there} voru þegar til${r.failed.length ? ' · ' + r.failed.length + ' mistókust' : ''}`); } catch (e) { if (e.name !== 'AbortError') toast(e.message || String(e)); } }
-AI_TOOLS.push({ name: 'save_to_onedrive', description: 'Býr til möppu samningsins í OneDrive (Companies/<leigusali – kt>/Loan documentation/<PPR-nr> með undirmöppum A–J, auk KYC og Contracts) ef hún er ekki til og vistar þar öll skjöl samningsins. Skjöl sem þegar eru þar eru látin vera. Virkar aðeins ef notandi hefur einu sinni valið OneDrive-möppuna í þessum vafra.', input_schema: { type: 'object', properties: { ref: { type: 'string' } }, required: ['ref'], additionalProperties: false } });
-AI_RUN.save_to_onedrive = async a => { const c = aiFindC(a.ref), r = await odExport(c.id, false); aiAct(`${c.ref}: ${r.files_written} skjöl vistuð í OneDrive (${r.folder})`); return r; };
+async function odSave(cid, folder) { try { toast('Vista í OneDrive…'); const r = await odExport(cid, true, folder); render(); toast(`${r.files_written} skjöl vistuð í ${r.folder}${r.files_renamed ? ' · ' + r.files_renamed + ' endurnefnd' : ''} · ${r.files_already_there} voru þegar til${r.failed.length ? ' · ' + r.failed.length + ' mistókust' : ''}`); } catch (e) { if (e.needFolder) return odPick(cid); if (e.name !== 'AbortError') toast(e.message || String(e)); } }
+/* Notandi velur möppu viðskiptavinarins; valið er munað á öllum samningum sama leigusala */
+async function odPick(cid) { const c = S.contracts.find(x => x.id === cid); let root; try { root = await odDir(true); } catch (e) { if (e.name !== 'AbortError') toast(e.message || String(e)); return; }
+  OD.tops = (await odDirs(root)).map(x => x[0]).sort((a, b) => a.localeCompare(b, 'is')); OD.pickCid = cid;
+  modal('Hvaða mappa í OneDrive tilheyrir ' + esc(c.landlordName) + '?', `<div class="small muted" style="margin-bottom:10px">Engin mappa í Companies passar við nafn eða kennitölu leigusalans (${esc(c.landlordKt || '—')}). Veldu möppu viðskiptavinarins; ný mappa er aldrei búin til. Valið er munað fyrir alla samninga þessa leigusala og skjölin fara í <b>Pre paid rent / ${esc(c.ref)}</b> þar undir.</div>
+    <input id="odQ" placeholder="Leita að möppu…" oninput="odPickList(this.value)" style="width:100%;padding:9px 11px;border:1px solid var(--g300);border-radius:8px"/><div id="odList" style="max-height:320px;overflow:auto;margin-top:8px;border:1px solid var(--line);border-radius:8px"></div>`, `<button class="btn" onclick="closeModal()">Hætta við</button>`);
+  odPickList(''); setTimeout(() => $('odQ').focus(), 50); }
+function odPickList(qs) { const w = srchNorm(qs).split(/\s+/).filter(x => x), l = OD.tops.filter(n => w.every(x => srchNorm(n).includes(x))).slice(0, 60);
+  $('odList').innerHTML = l.length ? l.map(n => `<div class="srch-r" onclick="odPicked(this.dataset.n)" data-n="${esc(n)}"><span>📁</span><div class="srch-a">${esc(n)}</div></div>`).join('') : `<div class="srch-none">Engin mappa fannst</div>`; }
+function odPicked(name) { const cid = OD.pickCid; closeModal(); odSave(cid, name); }
+AI_TOOLS.push({ name: 'save_to_onedrive', description: 'Vistar öll skjöl samningsins í möppu viðskiptavinarins í OneDrive: Companies/<mappa viðskiptavinar>/Pre paid rent/PPR - NNN með undirmöppum A–J. Mappa viðskiptavinar verður að vera til fyrir; ný er aldrei búin til. Ef engin mappa passar við nafn eða kennitölu leigusala kemur villa: finndu þá líklegar möppur með find_onedrive_folders, spurðu notanda hver sé rétt og kallaðu aftur með folder. Skjöl sem þegar eru í möppunni eru látin vera. Virkar aðeins ef notandi hefur einu sinni valið OneDrive-möppuna í þessum vafra.', input_schema: { type: 'object', properties: { ref: { type: 'string' }, folder: { type: 'string', description: 'Nákvæmt heiti möppu viðskiptavinar í Companies; aðeins þegar notandi hefur staðfest hana. Valið er munað.' } }, required: ['ref'], additionalProperties: false } });
+AI_TOOLS.push({ name: 'find_onedrive_folders', description: 'Leitar að möppum viðskiptavina í Companies í OneDrive eftir nafni eða kennitölu. Skilar allt að 30 heitum.', input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false } });
+AI_RUN.save_to_onedrive = async a => { const c = aiFindC(a.ref), r = await odExport(c.id, false, a.folder || undefined); aiAct(`${c.ref}: ${r.files_written} skjöl vistuð í OneDrive (${r.folder})`); render(); return r; };
+AI_RUN.find_onedrive_folders = async a => { const root = await odDir(false); if (!root) throw new Error('OneDrive-mappan hefur ekki verið valin í þessum vafra. Notandi þarf að smella einu sinni á „Vista í OneDrive" undir Skjöl.'); const w = srchNorm(a.query).split(/\s+/).filter(x => x), d = (a.query || '').replace(/\D/g, '');
+  const all = (await odDirs(root)).map(x => x[0]); return { folders: all.filter(n => w.every(x => srchNorm(n).includes(x)) || (d.length >= 6 && n.replace(/\D/g, '').includes(d))).slice(0, 30), total_folders: all.length }; };
+AI_LABEL.find_onedrive_folders = 'Leita í OneDrive…';
 AI_LABEL.save_to_onedrive = 'Vista í OneDrive…';
 
 /* ---------- Notendur (aðeins stjórnendur) ---------- */
